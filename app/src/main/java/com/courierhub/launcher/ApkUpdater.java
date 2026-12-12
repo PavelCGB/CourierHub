@@ -33,7 +33,7 @@ final class ApkUpdater {
   if(busy)return;busy=true;
   ProgressDialog dialog=new ProgressDialog(a);dialog.setTitle("Courier Hub");dialog.setMessage("Скачивание и проверка обновления…");dialog.setIndeterminate(true);dialog.setCancelable(false);dialog.show();
   new Thread(()->{
-   File tmp=new File(a.getCacheDir(),"CourierHub-update.tmp"),dest=new File(a.getCacheDir(),"CourierHub-update.apk");
+   File tmp=new File(a.getCacheDir(),"CourierHub-update-partial.apk"),dest=new File(a.getCacheDir(),"CourierHub-update.apk");
    try{
     JSONObject asset=null;JSONArray assets=release.getJSONArray("assets");
     for(int i=0;i<assets.length();i++){JSONObject x=assets.getJSONObject(i);if("CourierHub.apk".equals(x.getString("name"))){asset=x;break;}}
