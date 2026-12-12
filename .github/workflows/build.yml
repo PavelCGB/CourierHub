@@ -4,7 +4,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -21,7 +21,33 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.COURIER_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
+          fi
       - run: gradle assembleDebug --no-daemon
+      - name: Publish signed update
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEYSTORE_B64: ${{ secrets.COURIER_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "Permanent signing key not configured; artifact only."
+            exit 0
+          fi
+          VERSION=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle)
+          test -n "$VERSION"
+          cp app/build/outputs/apk/debug/app-debug.apk CourierHub.apk
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release already exists; increment version to publish."
+          else
+            gh release create "v$VERSION" CourierHub.apk --title "Courier Hub $VERSION" --generate-notes --target "$GITHUB_SHA"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: CourierHub-APK
