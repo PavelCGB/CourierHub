@@ -18,12 +18,14 @@ import java.util.Locale;
 public class HubOverlay extends Service {
  private WindowManager wm;
  private WindowManager.LayoutParams lp;
- private LinearLayout panel, details;
+ private LinearLayout panel, details, bar;
+ private TextView bubble;
+ private int bubbleX,bubbleY;
  private ImageView cover;
  private TextView title, artist, play, time, toggle;
  private SeekBar seek;
  private MediaController media;
- private boolean expanded=true, seeking=false;
+ private boolean expanded=false, seeking=false;
  private long duration;
  private final Handler handler=new Handler(Looper.getMainLooper());
  private final Runnable tick=new Runnable(){public void run(){refresh();handler.postDelayed(this,1000);}};
@@ -46,7 +48,10 @@ public class HubOverlay extends Service {
  private void show(){
   wm=getSystemService(WindowManager.class);
   panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(dp(10),dp(8),dp(10),dp(8));panel.setBackground(bg(0xf21b202a,26));panel.setElevation(dp(8));
-  LinearLayout bar=row();panel.addView(bar);
+  bubble=text("Hub",15,0xff161616);bubble.setGravity(Gravity.CENTER);bubble.setTypeface(null,android.graphics.Typeface.BOLD);bubble.setBackground(bg(0xffffdb4d,28));bubble.setContentDescription("Открыть Courier Hub");panel.addView(bubble,new LinearLayout.LayoutParams(dp(54),dp(54)));
+  bubble.setOnClickListener(v->setExpanded(true));
+  bubble.setOnLongClickListener(v->{stopSelf();return true;});
+  bar=row();panel.addView(bar);
   TextView handle=text("Courier Hub",15,Color.WHITE);handle.setGravity(Gravity.CENTER_VERTICAL);bar.addView(handle,new LinearLayout.LayoutParams(0,dp(44),1));
   toggle=button(bar,"Свернуть",0xff303846,Color.WHITE,()->collapse(),false);
   button(bar,"×",0xff303846,Color.WHITE,()->stopSelf(),false).setContentDescription("Закрыть панель");
@@ -55,7 +60,7 @@ public class HubOverlay extends Service {
   button(shortcuts,"X5 Курьер",0xffa2e77d,0xff142a1b,()->launch("courier"),true);
   button(shortcuts,"Навигатор",0xff344052,Color.WHITE,()->launch("nav"),true);
   LinearLayout info=row();info.setPadding(dp(4),dp(8),dp(4),0);details.addView(info);
-  cover=new ImageView(this);cover.setBackground(bg(0xff393640,14));cover.setClipToOutline(true);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);info.addView(cover,new LinearLayout.LayoutParams(dp(54),dp(54)));
+  cover=new ImageView(this);cover.setBackground(bg(0xff393640,14));cover.setClipToOutline(true);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);info.addView(cover,new LinearLayout.LayoutParams(dp(44),dp(44)));
   LinearLayout labels=new LinearLayout(this);labels.setOrientation(1);labels.setPadding(dp(10),0,0,0);info.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
   title=text("Нет активного трека",16,Color.WHITE);artist=text("Яндекс Музыка",13,0xffc2bfcb);labels.addView(title);labels.addView(artist);
   info.setOnClickListener(v->launch("music"));
@@ -67,14 +72,19 @@ public class HubOverlay extends Service {
   musicButton(controls,"⏮",false,()->command(0)).setContentDescription("Предыдущий трек");
   play=musicButton(controls,"▶",true,()->command(1));
   musicButton(controls,"⏭",false,()->command(2)).setContentDescription("Следующий трек");
-  int width=Math.min(getResources().getDisplayMetrics().widthPixels-dp(24),dp(420));
+  bubbleX=dp(12);bubbleY=dp(140);
+  int width=dp(54);
   lp=new WindowManager.LayoutParams(width,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
-  lp.gravity=Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL;lp.y=dp(16);
+  lp.gravity=Gravity.TOP|Gravity.RIGHT;lp.x=bubbleX;lp.y=bubbleY;
+  applyMode();
   wm.addView(panel,lp);
+  bubble.setOnTouchListener(new View.OnTouchListener(){float startX,startY;int x,y;boolean moved;public boolean onTouch(View v,MotionEvent e){switch(e.getActionMasked()){case MotionEvent.ACTION_DOWN:startX=e.getRawX();startY=e.getRawY();x=lp.x;y=lp.y;moved=false;return false;case MotionEvent.ACTION_MOVE:float dx=e.getRawX()-startX,dy=e.getRawY()-startY;if(Math.abs(dx)>dp(8)||Math.abs(dy)>dp(8))moved=true;if(moved){lp.x=Math.max(0,Math.min(getResources().getDisplayMetrics().widthPixels-dp(54),x-Math.round(dx)));lp.y=Math.max(dp(32),Math.min(getResources().getDisplayMetrics().heightPixels-dp(100),y+Math.round(dy)));bubbleX=lp.x;bubbleY=lp.y;wm.updateViewLayout(panel,lp);return true;}return false;case MotionEvent.ACTION_UP:if(moved){v.setPressed(false);return true;}return false;default:return false;}}});
   handle.setOnTouchListener(new View.OnTouchListener(){float start;int y;public boolean onTouch(View v,android.view.MotionEvent e){if(e.getAction()==MotionEvent.ACTION_DOWN){start=e.getRawY();y=lp.y;return true;}if(e.getAction()==MotionEvent.ACTION_MOVE){lp.y=Math.max(dp(8),Math.min(getResources().getDisplayMetrics().heightPixels-panel.getHeight()-dp(48),y+Math.round(start-e.getRawY())));wm.updateViewLayout(panel,lp);return true;}return e.getAction()==MotionEvent.ACTION_UP;}});
  }
- private void collapse(){expanded=!expanded;details.setVisibility(expanded?View.VISIBLE:View.GONE);toggle.setText(expanded?"Свернуть":"Открыть");}
- private void launch(String key){String pkg=getSharedPreferences("hub",0).getString(key,"music".equals(key)?"ru.yandex.music":"");Intent i=pkg.isEmpty()?null:getPackageManager().getLaunchIntentForPackage(pkg);if(i==null){i=new Intent(this,MainActivity.class);Toast.makeText(this,"Выберите приложение в настройках Hub",Toast.LENGTH_SHORT).show();}i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);try{startActivity(i);}catch(RuntimeException e){Toast.makeText(this,"Откройте приложение с главного экрана",Toast.LENGTH_SHORT).show();}}
+ private void collapse(){setExpanded(!expanded);}
+ private void setExpanded(boolean value){expanded=value;applyMode();try{wm.updateViewLayout(panel,lp);}catch(RuntimeException ignored){}}
+ private void applyMode(){bubble.setVisibility(expanded?View.GONE:View.VISIBLE);bar.setVisibility(expanded?View.VISIBLE:View.GONE);details.setVisibility(expanded?View.VISIBLE:View.GONE);panel.setPadding(expanded?dp(8):0,expanded?dp(4):0,expanded?dp(8):0,expanded?dp(4):0);panel.setBackground(expanded?bg(0xff1b202a,24):null);lp.width=expanded?Math.min(getResources().getDisplayMetrics().widthPixels-dp(24),dp(340)):dp(54);lp.gravity=expanded?Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL:Gravity.TOP|Gravity.RIGHT;lp.x=expanded?0:bubbleX;lp.y=expanded?dp(16):bubbleY;}
+ private void launch(String key){String pkg=getSharedPreferences("hub",0).getString(key,"music".equals(key)?"ru.yandex.music":"");Intent i=pkg.isEmpty()?null:getPackageManager().getLaunchIntentForPackage(pkg);if(i==null){i=new Intent(this,MainActivity.class);Toast.makeText(this,"Выберите приложение в настройках Hub",Toast.LENGTH_SHORT).show();}i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);try{setExpanded(false);startActivity(i);}catch(RuntimeException e){Toast.makeText(this,"Откройте приложение с главного экрана",Toast.LENGTH_SHORT).show();}}
  private void command(int type){int code=type==0?KeyEvent.KEYCODE_MEDIA_PREVIOUS:type==2?KeyEvent.KEYCODE_MEDIA_NEXT:KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;if(!MusicBridge.send(this,code)){Toast.makeText(this,MusicBridge.permitted(this)?"Запустите трек в Яндекс Музыке":"Подключите музыкальную карточку в Courier Hub",Toast.LENGTH_SHORT).show();}}
  private String fmt(long ms){long s=ms/1000;return String.format(Locale.US,"%d:%02d",s/60,s%60);}
  private void refresh(){if(panel==null)return;media=MusicBridge.find(this);
@@ -83,5 +93,5 @@ public class HubOverlay extends Service {
  }
  @Override public void onDestroy(){handler.removeCallbacks(tick);if(wm!=null&&panel!=null){try{wm.removeView(panel);}catch(RuntimeException ignored){}}panel=null;stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
 
- private TextView musicButton(LinearLayout row,String symbol,boolean primary,Runnable action){TextView v=new TextView(this);v.setText(symbol);v.setTextSize(primary?26:23);v.setGravity(Gravity.CENTER);v.setTextColor(primary?0xff171717:0xfff1eff5);GradientDrawable d=new GradientDrawable();d.setShape(GradientDrawable.OVAL);d.setColor(primary?0xffffdb4d:0xff393640);v.setBackground(d);int size=dp(primary?60:46);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(size,size);p.setMargins(dp(10),dp(6),dp(10),dp(6));row.addView(v,p);v.setOnClickListener(w->action.run());return v;}
+ private TextView musicButton(LinearLayout row,String symbol,boolean primary,Runnable action){TextView v=new TextView(this);v.setText(symbol);v.setTextSize(primary?26:23);v.setGravity(Gravity.CENTER);v.setTextColor(primary?0xff171717:0xfff1eff5);GradientDrawable d=new GradientDrawable();d.setShape(GradientDrawable.OVAL);d.setColor(primary?0xffffdb4d:0xff393640);v.setBackground(d);int size=dp(primary?48:44);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(size,size);p.setMargins(dp(10),dp(6),dp(10),dp(6));row.addView(v,p);v.setOnClickListener(w->action.run());return v;}
 }
