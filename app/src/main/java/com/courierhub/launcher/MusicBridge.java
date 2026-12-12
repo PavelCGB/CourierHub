@@ -11,7 +11,7 @@ import java.util.*;
 
 final class MusicBridge {
  static String pkg(Context c){String s=c.getSharedPreferences("hub",0).getString("music","ru.yandex.music");return s.isEmpty()?"ru.yandex.music":s;}
- static boolean permitted(Context c){return c.getSystemService(android.app.NotificationManager.class).isNotificationListenerAccessGranted(new ComponentName(c,MediaAccess.class));}
+ static boolean permitted(Context c){if(Build.VERSION.SDK_INT>=27)return c.getSystemService(android.app.NotificationManager.class).isNotificationListenerAccessGranted(new ComponentName(c,MediaAccess.class));String enabled=android.provider.Settings.Secure.getString(c.getContentResolver(),"enabled_notification_listeners");return enabled!=null&&enabled.contains(c.getPackageName()+"/");}
  static MediaController find(Context c){
   String p=pkg(c);MediaController best=null;
   try{for(MediaController m:c.getSystemService(MediaSessionManager.class).getActiveSessions(new ComponentName(c,MediaAccess.class))){if(!p.equals(m.getPackageName()))continue;if(best==null)best=m;PlaybackState s=m.getPlaybackState();if(s!=null&&s.getState()==PlaybackState.STATE_PLAYING)return m;}}catch(RuntimeException ignored){}
