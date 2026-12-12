@@ -1,0 +1,31 @@
+name: Publish approved Courier Hub 0.12
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.12.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download verified official build
+        run: |
+          gh run download 48956644921 --name CourierHub-APK --dir apk
+          test -f apk/app-debug.apk
+          cp apk/app-debug.apk CourierHub.apk
+          unzip -tq CourierHub.apk
+      - name: Publish approved public release
+        run: |
+          if gh release view v0.12 >/dev/null 2>&1; then
+            echo "Release already exists"
+          else
+            gh release create v0.12 CourierHub.apk --target 7de71ceaa0934cc4e31f8a02fb7f0a395d0380ce --latest --title "Courier Hub 0.12" --notes "Одобренная версия 0.12. Отдельные кнопки X5 и навигатора, свайпы музыки, настройка ширины и чувствительности панели, выход в стандартный интерфейс Android. Используйте панель на остановке.
+
+          Важно: APK подписан временным отладочным ключом. Установка поверх предыдущей версии возможна только при совпадении подписи. При несовпадении Android отклонит обновление; не удаляйте старую версию без сохранения нужных настроек. Постоянная подпись для будущих обновлений пока не настроена."
+          fi
