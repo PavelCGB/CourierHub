@@ -14,11 +14,11 @@ public class MainActivity extends Activity {
  android.media.session.MediaController controller;
  ImageView art; TextView trackTitle,artist,times,playButton; SeekBar seek; long duration; boolean seeking; Handler handler=new Handler(Looper.getMainLooper());
  Runnable tick=new Runnable(){public void run(){refreshMedia();handler.postDelayed(this,1000);}};
- @Override protected void onStart(){super.onStart();handler.removeCallbacks(tick);handler.post(tick);}
+ @Override protected void onStart(){super.onStart();handler.removeCallbacks(tick);if(!prefs.getBoolean("media_suspended",false))handler.post(tick);}
  @Override protected void onStop(){handler.removeCallbacks(tick);super.onStop();}
  LinearLayout root; android.content.SharedPreferences prefs;
  int dp(int n){return (int)(n*getResources().getDisplayMetrics().density);}
- public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("hub",0);draw();}
+ public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("hub",0);draw();if(!prefs.getBoolean("exit_pending",false)){MediaAccess.resume(this);handlePanelIntent(getIntent());}}
  void draw(){
  getWindow().setStatusBarColor(0xff101216);getWindow().setNavigationBarColor(0xff101216);
  ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(0xff101216);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(20),dp(20),dp(20),dp(20));scroll.addView(root);setContentView(scroll);
@@ -28,6 +28,8 @@ public class MainActivity extends Activity {
  LinearLayout n=card(0xff20252c);heading(n,"➤","Навигация",prefs.getString("navName","Выберите навигатор"),0xffffda54);
  pill(n,"Открыть навигатор",0xff344052,Color.WHITE,()->open("nav"),true);
  pill(n,"Навигатор + панель Hub",0xff344052,Color.WHITE,()->openOverlay(),true);
+ pill(n,"Настроить размер панели",0xff344052,Color.WHITE,()->panelSettings(),true);
+ pill(n,"Выйти в стандартный интерфейс",0xff3d3035,Color.WHITE,()->exitDialog(),true);
  LinearLayout m=card(0xff29262f);heading(m,"♫","Яндекс Музыка","Текущий трек",0xffffdb4d);
  LinearLayout info=new LinearLayout(this);info.setGravity(Gravity.CENTER_VERTICAL);m.addView(info);
  art=new ImageView(this);art.setScaleType(ImageView.ScaleType.CENTER_CROP);art.setBackground(bg(0xff393640,16));art.setClipToOutline(true);info.addView(art,new LinearLayout.LayoutParams(dp(76),dp(76)));
@@ -41,7 +43,27 @@ public class MainActivity extends Activity {
  LinearLayout dock=new LinearLayout(this);dock.setGravity(Gravity.CENTER);root.addView(dock);pill(dock,"☎",0xff252930,Color.WHITE,()->safeIntent(new Intent(Intent.ACTION_DIAL)),false);pill(dock,"▤",0xff252930,Color.WHITE,()->safeIntent(new Intent(Intent.ACTION_SENDTO,android.net.Uri.parse("sms:"))),false);pill(dock,"▣",0xff252930,Color.WHITE,()->safeIntent(new Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)),false);pill(dock,"▦",0xff252930,Color.WHITE,()->appDrawer(),false);
  }
  void safeIntent(Intent i){try{startActivity(i);}catch(Exception e){Toast.makeText(this,"Приложение недоступно",Toast.LENGTH_SHORT).show();}}
- void settings(){String[] a={"Выбрать X5 Курьер","Выбрать навигатор","Выбрать музыку","Проверить обновления","Настройки главного экрана"};new AlertDialog.Builder(this).setTitle("Настройки").setItems(a,(d,w)->{switch(w){case 0:choose("courier");break;case 1:choose("nav");break;case 2:choose("music");break;case 3:Toast.makeText(this,"Тестовая версия: автообновления отключены",Toast.LENGTH_SHORT).show();break;case 4:requestHome();}}).show();}
+ void settings(){String[] a={"Выбрать X5 Курьер","Выбрать навигатор","Выбрать музыку","Проверить обновления","Настройки главного экрана","Размер и свайпы панели","Выйти в стандартный интерфейс"};new AlertDialog.Builder(this).setTitle("Настройки").setItems(a,(d,w)->{switch(w){case 0:choose("courier");break;case 1:choose("nav");break;case 2:choose("music");break;case 3:Toast.makeText(this,"Тестовая версия: автообновления отключены",Toast.LENGTH_SHORT).show();break;case 4:requestHome();break;case 5:panelSettings();break;case 6:exitDialog();}}).show();}
+
+ void handlePanelIntent(Intent i){if(i!=null&&"com.courierhub.PANEL_SETTINGS".equals(i.getAction())){i.setAction(null);panelSettings();}}
+ void panelSettings(){
+  LinearLayout body=new LinearLayout(this);body.setOrientation(1);body.setPadding(dp(20),dp(10),dp(20),dp(10));
+  TextView width=new TextView(this);width.setTextColor(Color.WHITE);body.addView(width);SeekBar w=new SeekBar(this);w.setMax(96);w.setProgress(Math.max(0,Math.min(96,prefs.getInt("music_width",100)-64)));body.addView(w);
+  TextView preview=new TextView(this);preview.setText("♫  ←  →");preview.setGravity(Gravity.CENTER);preview.setTextColor(0xffffdb4d);preview.setBackground(bg(0xff393640,14));body.addView(preview,new LinearLayout.LayoutParams(dp(100),dp(44)));
+  TextView sensitivity=new TextView(this);sensitivity.setTextColor(Color.WHITE);body.addView(sensitivity);SeekBar s=new SeekBar(this);s.setMax(24);s.setProgress(Math.max(0,Math.min(24,prefs.getInt("swipe_threshold",24)-16)));body.addView(s);
+  Runnable update=()->{int value=64+w.getProgress();width.setText("Ширина музыкальной зоны: "+value+" dp");preview.getLayoutParams().width=dp(value);preview.requestLayout();sensitivity.setText("Минимальный свайп: "+(16+s.getProgress())+" dp");};
+  SeekBar.OnSeekBarChangeListener change=new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){}public void onProgressChanged(SeekBar b,int v,boolean user){update.run();}};w.setOnSeekBarChangeListener(change);s.setOnSeekBarChangeListener(change);update.run();
+  label(body,"Ширина ограничивается размером экрана. Настройки применяются к открытой панели.",13);
+  new AlertDialog.Builder(this).setTitle("Размер и свайпы панели").setView(body).setPositiveButton("Сохранить",(d,k)->prefs.edit().putInt("music_width",64+w.getProgress()).putInt("swipe_threshold",16+s.getProgress()).apply()).setNeutralButton("Выход из Hub",(d,k)->exitDialog()).setNegativeButton("Отмена",null).show();
+ }
+ void exitDialog(){new AlertDialog.Builder(this).setTitle("Выйти из Courier Hub?").setMessage("Плавающая панель и управление музыкой будут остановлены. Если Hub выбран домашним экраном, Android предложит выбрать стандартный лаунчер (на Samsung — One UI Home). Другие приложения останутся открытыми.").setPositiveButton("Выйти",(d,w)->exitHub()).setNegativeButton("Отмена",null).show();}
+ boolean courierHome(){Intent h=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);ResolveInfo ri=getPackageManager().resolveActivity(h,PackageManager.MATCH_DEFAULT_ONLY);return isHome()||(ri!=null&&ri.activityInfo!=null&&ri.activityInfo.packageName.startsWith("com.courierhub.launcher"));}
+ void exitHub(){stopService(new Intent(this,HubOverlay.class));handler.removeCallbacks(tick);MediaAccess.suspend(this);
+  if(courierHome()){prefs.edit().putBoolean("exit_pending",true).apply();try{startActivityForResult(new Intent(Settings.ACTION_HOME_SETTINGS),83);return;}catch(RuntimeException e){prefs.edit().remove("exit_pending").apply();Toast.makeText(this,"Откройте настройки домашнего экрана Android",Toast.LENGTH_LONG).show();finishAndRemoveTask();return;}}
+  finishExit();
+ }
+ void finishExit(){prefs.edit().remove("exit_pending").apply();if(courierHome()){Toast.makeText(this,"Панель остановлена. Для выхода выберите другой домашний экран.",Toast.LENGTH_LONG).show();return;}Intent h=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);try{startActivity(h);}catch(RuntimeException ignored){}finishAndRemoveTask();}
+
  void heading(LinearLayout p,String symbol,String title,String sub,int accent){LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);p.addView(row);TextView icon=new TextView(this);icon.setText(symbol);icon.setTextSize(22);icon.setTextColor(0xff161616);icon.setGravity(Gravity.CENTER);icon.setBackground(bg(accent,16));row.addView(icon,new LinearLayout.LayoutParams(dp(48),dp(48)));LinearLayout t=new LinearLayout(this);t.setOrientation(1);t.setPadding(dp(12),0,0,dp(8));row.addView(t,new LinearLayout.LayoutParams(0,-2,1));label(t,title,20);label(t,sub,13);}
  GradientDrawable bg(int color,int radius){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;}
  void pill(LinearLayout p,String s,int color,int fg,Runnable r,boolean wide){TextView b=new TextView(this);b.setText(s);b.setTextColor(fg);b.setTextSize(16);b.setGravity(Gravity.CENTER);b.setPadding(dp(10),dp(10),dp(10),dp(10));b.setBackground(bg(color,wide?18:24));b.setMinimumHeight(dp(48));b.setOnClickListener(v->r.run());LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(wide?-1:dp(60),-2);lp.setMargins(dp(4),dp(8),dp(4),0);p.addView(b,lp);}
@@ -83,8 +105,8 @@ public class MainActivity extends Activity {
 
  boolean isHome(){if(Build.VERSION.SDK_INT>=29){android.app.role.RoleManager rm=getSystemService(android.app.role.RoleManager.class);if(rm!=null&&rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME))return rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME);}Intent intent=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);ResolveInfo ri=getPackageManager().resolveActivity(intent,PackageManager.MATCH_DEFAULT_ONLY);return ri!=null&&ri.activityInfo!=null&&getPackageName().equals(ri.activityInfo.packageName);}
  void requestHome(){if(Build.VERSION.SDK_INT>=29){android.app.role.RoleManager rm=getSystemService(android.app.role.RoleManager.class);if(rm!=null&&rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME)&&!rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)){try{startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME),71);return;}catch(RuntimeException ignored){}}}safeIntent(new Intent(Settings.ACTION_HOME_SETTINGS));}
- @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==71)draw();if(request==82)Updater.resumeInstall(this);}
- @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);draw();}
+ @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==71)draw();if(request==82)Updater.resumeInstall(this);if(request==83)finishExit();}
+ @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);draw();if(!prefs.getBoolean("exit_pending",false)){MediaAccess.resume(this);handlePanelIntent(i);}}
  void appDrawer(){
   Intent intent=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);List<ResolveInfo> apps=getPackageManager().queryIntentActivities(intent,0);apps.sort(new ResolveInfo.DisplayNameComparator(getPackageManager()));
   LinearLayout body=new LinearLayout(this);body.setOrientation(1);body.setPadding(dp(16),dp(8),dp(16),dp(12));EditText search=new EditText(this);search.setSingleLine(true);search.setHint("Поиск приложений");body.addView(search);
