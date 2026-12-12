@@ -67,7 +67,7 @@ public class HubOverlay extends Service {
   });
   TextView grip=new TextView(this);grip.setText("⋮");grip.setTextSize(23);grip.setTextColor(0xff999aa3);grip.setGravity(Gravity.CENTER);grip.setContentDescription("Настройки панели; перетащить; долгое нажатие закрывает");add(grip,24,44,0);
   lp=new WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
-  lp.gravity=Gravity.TOP|Gravity.LEFT;lp.x=dp(12);lp.y=dp(80);
+  lp.gravity=Gravity.TOP|Gravity.LEFT;lp.x=Math.max(0,Math.min(dp(12),getResources().getDisplayMetrics().widthPixels-dp(182+appliedWidth)));lp.y=dp(80);
   wm.addView(panel,lp);attached=true;
   grip.setOnClickListener(v->{Intent i=new Intent(this,MainActivity.class).setAction("com.courierhub.PANEL_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP);try{startActivity(i);}catch(RuntimeException ignored){}});
   grip.setOnLongClickListener(v->{stopSelf();return true;});
