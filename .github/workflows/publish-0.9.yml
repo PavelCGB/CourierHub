@@ -1,0 +1,29 @@
+name: Publish Courier Hub 0.9 test APK
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-0.9.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download exact successful 0.9 build
+        run: |
+          gh run download 48949795700 --name CourierHub-APK --dir apk
+          test -f apk/app-debug.apk
+          cp apk/app-debug.apk CourierHub.apk
+          unzip -tq CourierHub.apk
+      - name: Publish public test release
+        run: |
+          if gh release view v0.9-test >/dev/null 2>&1; then
+            echo "Test release already exists"
+          else
+            gh release create v0.9-test CourierHub.apk --target b25853689e790d291e4fab78e66dff8c096bdab6 --prerelease --title "Courier Hub 0.9 (test)" --notes "Test APK for Android. Compact media panel, X5 shortcut and home launcher. Debug signature: future builds may require reinstalling Courier Hub. Device compatibility is not yet verified. Use the panel only while stationary."
+          fi
