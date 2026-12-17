@@ -1,162 +1,406 @@
 package com.courierhub.launcher;
 
-import android.app.*;
-import android.content.*;
-import android.content.pm.*;
+import android.app.AlertDialog;
+import android.app.ProgressDialog;
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
-import android.os.*;
+import android.os.Build;
+import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.widget.Toast;
-import java.io.*;
-import java.net.*;
-import java.util.*;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.json.*;
+import java.util.function.IntConsumer;
+import org.json.JSONObject;
 
 public final class Updater {
-    private static final String PREFIX="/PavelCGB/CourierHub/releases/download/";
-    private static final long LIMIT=100L*1024*1024;
-    private static final AtomicBoolean BUSY=new AtomicBoolean();
-    private static File file(Context c){return new File(c.getCacheDir(),"courier-update.apk");}
-    private static boolean active(Activity a){return !a.isFinishing()&&!a.isDestroyed();}
-    private static void error(Activity a,String message){
-        if(active(a))new AlertDialog.Builder(a).setTitle("Обновление").setMessage(message).setPositiveButton("OK",null).show();
+    static final int INSTALL_PERMISSION_REQUEST = 82;
+    private static final String LATEST =
+            "https://api.github.com/repos/PavelCGB/CourierHub/releases/latest";
+    private static final String PENDING_VERSION = "pending_version";
+    private static final int MAX_RELEASE_BYTES = 1_000_000;
+    private static final long CHECK_INTERVAL = TimeUnit.HOURS.toMillis(6);
+    private static final AtomicBoolean CHECKING = new AtomicBoolean();
+    private static final AtomicBoolean DOWNLOADING = new AtomicBoolean();
+    private static long lastCheck = -CHECK_INTERVAL;
+
+    private static File file(Context context) {
+        return new File(context.getCacheDir(), "courier-verified-update.apk");
     }
-    static void start(Activity a,JSONObject release){
-        if(!active(a))return;
-        if(BUSY.get()){Toast.makeText(a,"Обновление уже скачивается",Toast.LENGTH_SHORT).show();return;}
-        try{
-            String address=null;
-            JSONArray assets=release.getJSONArray("assets");
-            for(int i=0;i<assets.length();i++){
-                JSONObject asset=assets.getJSONObject(i);
-                if("CourierHub.apk".equals(asset.getString("name"))){address=asset.getString("browser_download_url");break;}
-            }
-            if(address==null){error(a,"В релизе пока нет APK.");return;}
-            URL url=new URL(address);
-            if(!"https".equals(url.getProtocol())||!"github.com".equals(url.getHost())||!url.getPath().startsWith(PREFIX)||!url.getPath().endsWith("/CourierHub.apk"))throw new SecurityException();
-            if(!BUSY.compareAndSet(false,true))return;
-            AtomicBoolean canceled=new AtomicBoolean();
-            ProgressDialog dialog=new ProgressDialog(a);
-            dialog.setTitle("Скачивание обновления");
-            dialog.setMessage("Подключение к GitHub…");
-            dialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
-            dialog.setMax(100);
-            dialog.setIndeterminate(true);
-            dialog.setCancelable(false);
-            dialog.setButton(DialogInterface.BUTTON_NEGATIVE,"Отмена",(d,w)->canceled.set(true));
-            dialog.show();
-            new Thread(()->{
-                File target=file(a);
-                File part=new File(a.getCacheDir(),"courier-update.part");
-                String failure=null;
-                try{
-                    target.delete();part.delete();
-                    HttpURLConnection conn=connect(url);
-                    try{
-                        long total=conn.getContentLengthLong(), received=0;
-                        if(total>LIMIT)throw new IOException("APK слишком большой");
-                        int last=-1;
-                        try(InputStream in=conn.getInputStream();FileOutputStream out=new FileOutputStream(part)){
-                            byte[] buffer=new byte[16384];int n;
-                            while((n=in.read(buffer))!=-1){
-                                if(canceled.get())throw new IOException("Отменено");
-                                received+=n;if(received>LIMIT)throw new IOException("APK слишком большой");
-                                out.write(buffer,0,n);
-                                if(total>0){
-                                    int percent=(int)Math.min(100,received*100/total);
-                                    if(percent!=last){last=percent;a.runOnUiThread(()->{if(active(a)&&dialog.isShowing()){dialog.setIndeterminate(false);dialog.setMessage("Загрузка APK");dialog.setProgress(percent);}});}
-                                }
-                            }
-                        }
-                        if(total>0&&received!=total)throw new IOException("Загрузка не завершена");
-                    }finally{conn.disconnect();}
-                    if(canceled.get())throw new IOException("Отменено");
-                    if(!part.renameTo(target))throw new IOException("Не удалось сохранить APK");
-                    validate(a,target);
-                }catch(Exception e){target.delete();failure=e instanceof SecurityException?e.getMessage():"Не удалось скачать или проверить APK. Попробуйте ещё раз.";}
-                finally{part.delete();BUSY.set(false);}
-                final String message=failure;
-                a.runOnUiThread(()->{
-                    if(!active(a))return;
-                    if(dialog.isShowing())dialog.dismiss();
-                    if(canceled.get())return;
-                    if(message!=null)error(a,message);else ready(a);
-                });
-            },"CourierHub-update").start();
-        }catch(Exception e){error(a,"Некорректная ссылка на официальный APK.");}
-    }
-    private static HttpURLConnection connect(URL u)throws IOException{
-        for(int i=0;i<6;i++){
-            String host=u.getHost().toLowerCase(Locale.ROOT);
-            if(!"https".equals(u.getProtocol())||u.getUserInfo()!=null||(u.getPort()!=-1&&u.getPort()!=443)||!(host.equals("github.com")||host.equals("release-assets.githubusercontent.com")||host.equals("objects.githubusercontent.com")||host.equals("github-releases.githubusercontent.com")))throw new IOException("Недопустимый адрес");
-            HttpURLConnection c=(HttpURLConnection)u.openConnection();
-            c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setRequestProperty("User-Agent","CourierHub");
-            int status=c.getResponseCode();
-            if(status==200)return c;
-            String next=c.getHeaderField("Location");c.disconnect();
-            if(status<300||status>=400||next==null)throw new IOException("HTTP "+status);
-            u=new URL(u,next);
+
+    static void check(MainActivity activity, boolean manual) {
+        if (!activity.updateUiVisible()) return;
+        long now = SystemClock.elapsedRealtime();
+        if (!manual && now - lastCheck < CHECK_INTERVAL) return;
+        if (DOWNLOADING.get() || !CHECKING.compareAndSet(false, true)) {
+            if (manual) toast(activity, "Проверка или загрузка обновления уже идёт");
+            return;
         }
-        throw new IOException("Слишком много перенаправлений");
+        lastCheck = now;
+        Context context = activity.getApplicationContext();
+        new Thread(() -> {
+            UpdateRelease release = null;
+            boolean failed = false;
+            try {
+                String version = context.getPackageManager()
+                        .getPackageInfo(context.getPackageName(), 0).versionName;
+                release = UpdateRelease.newerThan(fetchLatest(), version);
+            } catch (Exception e) {
+                failed = true;
+            } finally {
+                CHECKING.set(false);
+            }
+            UpdateRelease found = release;
+            boolean checkFailed = failed;
+            activity.runOnUiThread(() -> {
+                if (!activity.updateUiVisible()) {
+                    if (found != null) lastCheck = -CHECK_INTERVAL;
+                    return;
+                }
+                if (checkFailed) {
+                    if (manual) error(activity, "Не удалось получить данные о стабильном релизе GitHub. Проверьте подключение и повторите попытку.");
+                } else if (found != null) {
+                    activity.showUpdateDialog(new AlertDialog.Builder(activity)
+                            .setTitle("Доступна версия " + found.versionName)
+                            .setMessage("Скачайте обновление в Courier Hub и подтвердите установку в Android.")
+                            .setPositiveButton("Обновить", (dialog, button) -> download(activity, found))
+                            .setNegativeButton("Позже", null)
+                            .create());
+                } else if (manual) {
+                    toast(activity, "Установлена актуальная версия");
+                }
+            });
+        }, "CourierHub-check-update").start();
     }
-    private static long version(PackageInfo p){return Build.VERSION.SDK_INT>=28?p.getLongVersionCode():p.versionCode;}
-    private static Signature[] signatures(PackageInfo p){return Build.VERSION.SDK_INT>=28?(p.signingInfo==null?null:p.signingInfo.getApkContentsSigners()):p.signatures;}
-    private static void validate(Context c,File f)throws Exception{
-        PackageManager pm=c.getPackageManager();
-        int flags=Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
-        PackageInfo local=pm.getPackageInfo(c.getPackageName(),flags);
-        PackageInfo remote=pm.getPackageArchiveInfo(f.getAbsolutePath(),flags);
-        if(remote==null||!c.getPackageName().equals(remote.packageName))throw new SecurityException("APK не соответствует Courier Hub.");
-        if(version(remote)<=version(local))throw new SecurityException("Версия APK не новее установленной.");
-        Signature[] old=signatures(local), next=signatures(remote);
-        if(old==null||next==null||old.length==0||!new HashSet<>(Arrays.asList(old)).equals(new HashSet<>(Arrays.asList(next))))throw new SecurityException("Подпись APK отличается. Обновление заблокировано; данные приложения сохранены.");
+
+    private static JSONObject fetchLatest() throws Exception {
+        HttpURLConnection connection = open(new URL(LATEST));
+        connection.setRequestProperty("Accept", "application/vnd.github+json");
+        try {
+            if (connection.getResponseCode() != 200) throw new IOException("GitHub release unavailable");
+            try (InputStream input = connection.getInputStream()) {
+                ByteArrayOutputStream data = new ByteArrayOutputStream();
+                byte[] buffer = new byte[4096];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (data.size() + count > MAX_RELEASE_BYTES) throw new IOException("Release metadata too large");
+                    data.write(buffer, 0, count);
+                }
+                return new JSONObject(new String(data.toByteArray(), StandardCharsets.UTF_8));
+            }
+        } finally {
+            connection.disconnect();
+        }
     }
-    private static void ready(Activity a){
-        new AlertDialog.Builder(a).setTitle("Обновление скачано").setMessage("Подтвердите установку новой версии в системном окне Android.").setPositiveButton("Установить",(d,w)->install(a)).setNegativeButton("Позже",null).show();
+
+    static void download(MainActivity activity, UpdateRelease release) {
+        if (!activity.updateUiVisible()) return;
+        if (!DOWNLOADING.compareAndSet(false, true)) {
+            toast(activity, "Обновление уже скачивается");
+            return;
+        }
+        AtomicBoolean canceled = new AtomicBoolean();
+        ProgressDialog dialog = new ProgressDialog(activity);
+        dialog.setTitle("Скачивание обновления");
+        dialog.setMessage("Подключение к GitHub…");
+        dialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        dialog.setMax(100);
+        dialog.setIndeterminate(true);
+        dialog.setCancelable(false);
+        dialog.setButton(DialogInterface.BUTTON_NEGATIVE, "Отмена", (ignored, button) -> canceled.set(true));
+        activity.showUpdateDialog(dialog);
+
+        Context context = activity.getApplicationContext();
+        new Thread(() -> {
+            String failure = null;
+            File target = file(context);
+            File part = new File(context.getCacheDir(), "courier-update-part.apk");
+            try {
+                if (!matchesCache(target, release)) {
+                    downloadFile(part, release, canceled, percent -> activity.runOnUiThread(() -> {
+                        if (dialog.isShowing()) {
+                            dialog.setIndeterminate(false);
+                            dialog.setMessage("Загрузка APK");
+                            dialog.setProgress(percent);
+                        }
+                    }));
+                    validate(context, part, release.versionName);
+                    if (!canceled.get()) {
+                        Files.move(part.toPath(), target.toPath(),
+                                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } else {
+                    validate(context, target, release.versionName);
+                }
+            } catch (SecurityException e) {
+                failure = e.getMessage() == null ? "Не удалось проверить APK." : e.getMessage();
+            } catch (Exception e) {
+                failure = "Не удалось скачать или проверить APK. Попробуйте ещё раз.";
+            } finally {
+                part.delete();
+                DOWNLOADING.set(false);
+            }
+            String message = failure;
+            activity.runOnUiThread(() -> {
+                dialog.dismiss();
+                if (canceled.get() || !activity.updateUiVisible()) return;
+                if (message != null) error(activity, message);
+                else ready(activity, release.versionName);
+            });
+        }, "CourierHub-download-update").start();
     }
-    static boolean resumeInstall(Activity a){
-        if(!a.getSharedPreferences("updates",0).getBoolean("pending",false))return false;
-        a.getSharedPreferences("updates",0).edit().remove("pending").apply();
-        if(a.getPackageManager().canRequestPackageInstalls())install(a);
-        else error(a,"Установка не разрешена системой. Обновление не установлено.");
-        return true;
+
+    private static boolean matchesCache(File target, UpdateRelease release) throws Exception {
+        if (!target.isFile() || target.length() != release.size) return false;
+        try (InputStream input = new FileInputStream(target)) {
+            copyVerified(input, null, release, new AtomicBoolean(), percent -> {});
+            return true;
+        } catch (IOException | SecurityException e) {
+            return false;
+        }
     }
-    private static void install(Activity a){
-        try{
-            validate(a,file(a));
-            if(!a.getPackageManager().canRequestPackageInstalls()){
-                a.getSharedPreferences("updates",0).edit().putBoolean("pending",true).apply();
-                a.startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+a.getPackageName())),82);
+
+    private static void downloadFile(File part, UpdateRelease release, AtomicBoolean canceled,
+            IntConsumer progress) throws Exception {
+        HttpURLConnection connection = connectAsset(release.url);
+        try {
+            long size = connection.getContentLengthLong();
+            if (size >= 0 && size != release.size) throw new SecurityException("Размер APK отличается от указанного GitHub.");
+            try (InputStream input = connection.getInputStream();
+                    OutputStream output = new FileOutputStream(part)) {
+                copyVerified(input, output, release, canceled, progress);
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    static void copyVerified(InputStream input, OutputStream output, UpdateRelease release,
+            AtomicBoolean canceled, IntConsumer progress) throws IOException, NoSuchAlgorithmException {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        byte[] buffer = new byte[16384];
+        long received = 0;
+        int lastPercent = -1;
+        int count;
+        while (!canceled.get() && (count = input.read(buffer)) != -1) {
+            received += count;
+            if (received > release.size) throw new SecurityException("Размер APK отличается от указанного GitHub.");
+            digest.update(buffer, 0, count);
+            if (output != null) output.write(buffer, 0, count);
+            int percent = (int) (received * 100 / release.size);
+            if (percent != lastPercent) {
+                lastPercent = percent;
+                progress.accept(percent);
+            }
+        }
+        if (canceled.get()) throw new IOException("Download canceled");
+        if (received != release.size) throw new IOException("Incomplete APK");
+        StringBuilder hex = new StringBuilder(64);
+        for (byte value : digest.digest()) {
+            hex.append(Character.forDigit((value & 0xff) >>> 4, 16));
+            hex.append(Character.forDigit(value & 0xf, 16));
+        }
+        if (!release.sha256.contentEquals(hex)) throw new SecurityException("Контрольная сумма APK не совпала. Попробуйте скачать обновление ещё раз.");
+    }
+
+    private static HttpURLConnection open(URL url) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        connection.setInstanceFollowRedirects(false);
+        connection.setConnectTimeout(10000);
+        connection.setReadTimeout(15000);
+        connection.setRequestProperty("User-Agent", "CourierHub");
+        connection.setRequestProperty("Accept-Encoding", "identity");
+        return connection;
+    }
+
+    private static HttpURLConnection connectAsset(URL url) throws IOException {
+        for (int i = 0; i < 6; i++) {
+            String host = url.getHost().toLowerCase(Locale.ROOT);
+            if (!"https".equals(url.getProtocol()) || url.getUserInfo() != null
+                    || (url.getPort() != -1 && url.getPort() != 443)
+                    || !(host.equals("github.com") || host.equals("release-assets.githubusercontent.com")
+                    || host.equals("objects.githubusercontent.com") || host.equals("github-releases.githubusercontent.com"))) {
+                throw new IOException("Unexpected asset host");
+            }
+            HttpURLConnection connection = open(url);
+            boolean connected = false;
+            try {
+                int status = connection.getResponseCode();
+                if (status == HttpURLConnection.HTTP_OK) {
+                    connected = true;
+                    return connection;
+                }
+                String next = connection.getHeaderField("Location");
+                if (status < 300 || status >= 400 || next == null) throw new IOException("HTTP " + status);
+                url = new URL(url, next);
+            } finally {
+                if (!connected) connection.disconnect();
+            }
+        }
+        throw new IOException("Too many redirects");
+    }
+
+    private static long version(PackageInfo info) {
+        return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+    }
+
+    private static Signature[] signatures(PackageInfo info) {
+        if (Build.VERSION.SDK_INT < 28) return info.signatures;
+        return info.signingInfo == null ? null : info.signingInfo.getApkContentsSigners();
+    }
+
+    static void validate(Context context, File apk, String expectedVersion) throws Exception {
+        PackageManager manager = context.getPackageManager();
+        int flags = Build.VERSION.SDK_INT >= 28
+                ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        PackageInfo installed = manager.getPackageInfo(context.getPackageName(), flags);
+        PackageInfo update = manager.getPackageArchiveInfo(apk.getAbsolutePath(), flags);
+        if (update == null || !context.getPackageName().equals(update.packageName)) {
+            throw new SecurityException("Загруженный APK не соответствует Courier Hub.");
+        }
+        if (!expectedVersion.equals(update.versionName) || version(update) <= version(installed)) {
+            throw new SecurityException("Версия APK не соответствует релизу или уже установлена.");
+        }
+        Signature[] previous = signatures(installed);
+        Signature[] next = signatures(update);
+        if (previous == null || next == null || previous.length == 0
+                || !new HashSet<>(Arrays.asList(previous)).equals(new HashSet<>(Arrays.asList(next)))) {
+            throw new SecurityException("У установленной версии и обновления разные подписи. Android не сможет обновить приложение поверх текущей версии.");
+        }
+    }
+
+    private static void ready(MainActivity activity, String version) {
+        activity.showUpdateDialog(new AlertDialog.Builder(activity)
+                .setTitle("Обновление скачано")
+                .setMessage("Подтвердите установку новой версии в системном окне Android.")
+                .setPositiveButton("Установить", (dialog, button) -> install(activity, version))
+                .setNegativeButton("Позже", null)
+                .create());
+    }
+
+    static void resumeInstall(MainActivity activity) {
+        SharedPreferences preferences = activity.getSharedPreferences("updates", Context.MODE_PRIVATE);
+        String version = preferences.getString(PENDING_VERSION, null);
+        if (version == null) return;
+        preferences.edit().remove(PENDING_VERSION).apply();
+        if (activity.getPackageManager().canRequestPackageInstalls()) {
+            install(activity, version);
+        } else {
+            error(activity, "Разрешение на установку для Courier Hub не выдано. Повторите проверку, чтобы продолжить.");
+        }
+    }
+
+    private static void install(MainActivity activity, String version) {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
+        SharedPreferences preferences = activity.getSharedPreferences("updates", Context.MODE_PRIVATE);
+        try {
+            validate(activity, file(activity), version);
+            if (!activity.getPackageManager().canRequestPackageInstalls()) {
+                preferences.edit().putString(PENDING_VERSION, version).apply();
+                Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.fromParts("package", activity.getPackageName(), null));
+                activity.startActivityForResult(settings, INSTALL_PERMISSION_REQUEST);
                 return;
             }
-            Uri uri=Uri.parse("content://"+a.getPackageName()+".updates/CourierHub.apk");
-            Intent i=new Intent(Intent.ACTION_INSTALL_PACKAGE,uri);
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            a.startActivity(i);
-        }catch(Exception e){error(a,"Не удалось запустить системную установку. Проверьте подпись и настройки Android.");}
+            Uri uri = new Uri.Builder().scheme("content")
+                    .authority(activity.getPackageName() + ".updates")
+                    .appendPath(UpdateRelease.APK_NAME).build();
+            Intent installer = new Intent(Intent.ACTION_INSTALL_PACKAGE, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.startActivity(installer);
+        } catch (SecurityException e) {
+            preferences.edit().remove(PENDING_VERSION).apply();
+            error(activity, e.getMessage());
+        } catch (Exception e) {
+            preferences.edit().remove(PENDING_VERSION).apply();
+            error(activity, "Не удалось открыть установщик Android. Повторите проверку обновлений.");
+        }
     }
-    public static class ApkProvider extends ContentProvider{
-        public boolean onCreate(){return true;}
-        private File checked(Uri uri){
-            if(!("/CourierHub.apk".equals(uri.getPath())))throw new SecurityException();
+
+    private static void error(MainActivity activity, String message) {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
+        activity.showUpdateDialog(new AlertDialog.Builder(activity)
+                .setTitle("Обновление").setMessage(message).setPositiveButton("OK", null).create());
+    }
+
+    private static void toast(Context context, String message) {
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show();
+    }
+
+    public static class ApkProvider extends ContentProvider {
+        @Override public boolean onCreate() {
+            return true;
+        }
+
+        private File checked(Uri uri) {
+            if (!("/" + UpdateRelease.APK_NAME).equals(uri.getEncodedPath())) throw new SecurityException();
             return file(getContext());
         }
-        public String getType(Uri uri){checked(uri);return "application/vnd.android.package-archive";}
-        public ParcelFileDescriptor openFile(Uri uri,String mode)throws FileNotFoundException{
-            if(!"r".equals(mode))throw new SecurityException();
-            return ParcelFileDescriptor.open(checked(uri),ParcelFileDescriptor.MODE_READ_ONLY);
+
+        @Override public String getType(Uri uri) {
+            checked(uri);
+            return "application/vnd.android.package-archive";
         }
-        public Cursor query(Uri uri,String[] projection,String selection,String[] args,String sort){
-            File f=checked(uri);String[] cols=projection==null?new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE}:projection;
-            MatrixCursor c=new MatrixCursor(cols);Object[] values=new Object[cols.length];
-            for(int i=0;i<cols.length;i++){if(OpenableColumns.DISPLAY_NAME.equals(cols[i]))values[i]="CourierHub.apk";else if(OpenableColumns.SIZE.equals(cols[i]))values[i]=f.length();}
-            c.addRow(values);return c;
+
+        @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+            if (!"r".equals(mode)) throw new SecurityException();
+            return ParcelFileDescriptor.open(checked(uri), ParcelFileDescriptor.MODE_READ_ONLY);
         }
-        public Uri insert(Uri u,ContentValues v){throw new UnsupportedOperationException();}
-        public int update(Uri u,ContentValues v,String s,String[] a){throw new UnsupportedOperationException();}
-        public int delete(Uri u,String s,String[] a){throw new UnsupportedOperationException();}
+
+        @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String sort) {
+            File apk = checked(uri);
+            String[] columns = projection == null
+                    ? new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE} : projection;
+            MatrixCursor cursor = new MatrixCursor(columns);
+            Object[] values = new Object[columns.length];
+            for (int i = 0; i < columns.length; i++) {
+                if (OpenableColumns.DISPLAY_NAME.equals(columns[i])) values[i] = UpdateRelease.APK_NAME;
+                else if (OpenableColumns.SIZE.equals(columns[i])) values[i] = apk.length();
+            }
+            cursor.addRow(values);
+            return cursor;
+        }
+
+        @Override public Uri insert(Uri uri, ContentValues values) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override public int update(Uri uri, ContentValues values, String selection, String[] args) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override public int delete(Uri uri, String selection, String[] args) {
+            throw new UnsupportedOperationException();
+        }
     }
 }

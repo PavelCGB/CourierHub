@@ -1,2 +1,2 @@
 plugins { id 'com.android.application' version '8.7.3' }
-android { namespace 'com.courierhub.launcher'; compileSdk 35; defaultConfig { applicationId 'com.courierhub.launcher'; minSdk 26; targetSdk 32; versionCode 12; versionName '0.12' } }
+android { namespace 'com.courierhub.launcher'; compileSdk 35; defaultConfig { applicationId 'com.courierhub.launcher'; minSdk 26; targetSdk 32; versionCode 13; versionName '0.13' } }

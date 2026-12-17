@@ -16,9 +16,32 @@ public class MainActivity extends Activity {
  Runnable tick=new Runnable(){public void run(){refreshMedia();handler.postDelayed(this,1000);}};
  @Override protected void onStart(){super.onStart();handler.removeCallbacks(tick);if(!prefs.getBoolean("media_suspended",false))handler.post(tick);}
  @Override protected void onStop(){handler.removeCallbacks(tick);super.onStop();}
+ private boolean resumed;
+ private Dialog updateDialog;
+ @Override protected void onResume() {
+  super.onResume();
+  resumed = true;
+  if (!prefs.getBoolean("exit_pending", false)) Updater.check(this, false);
+ }
+ @Override protected void onPause() {
+  resumed = false;
+  super.onPause();
+ }
+ @Override protected void onDestroy() {
+  if (updateDialog != null) updateDialog.dismiss();
+  super.onDestroy();
+ }
+ boolean updateUiVisible() {
+  return resumed && !isFinishing() && !isDestroyed() && !prefs.getBoolean("exit_pending", false);
+ }
+ void showUpdateDialog(Dialog dialog) {
+  if (updateDialog != null) updateDialog.dismiss();
+  updateDialog = dialog;
+  dialog.show();
+ }
  LinearLayout root; android.content.SharedPreferences prefs;
  int dp(int n){return (int)(n*getResources().getDisplayMetrics().density);}
- public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("hub",0);draw();if(!prefs.getBoolean("exit_pending",false)){MediaAccess.resume(this);handlePanelIntent(getIntent());checkUpdate(false);}}
+ public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("hub",0);draw();if(!prefs.getBoolean("exit_pending",false)){MediaAccess.resume(this);handlePanelIntent(getIntent());}}
  void draw(){
  getWindow().setStatusBarColor(0xff101216);getWindow().setNavigationBarColor(0xff101216);
  ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(0xff101216);root=new LinearLayout(this);root.setOrientation(1);root.setPadding(dp(20),dp(20),dp(20),dp(20));scroll.addView(root);setContentView(scroll);
@@ -43,7 +66,7 @@ public class MainActivity extends Activity {
  LinearLayout dock=new LinearLayout(this);dock.setGravity(Gravity.CENTER);root.addView(dock);pill(dock,"☎",0xff252930,Color.WHITE,()->safeIntent(new Intent(Intent.ACTION_DIAL)),false);pill(dock,"▤",0xff252930,Color.WHITE,()->safeIntent(new Intent(Intent.ACTION_SENDTO,android.net.Uri.parse("sms:"))),false);pill(dock,"▣",0xff252930,Color.WHITE,()->safeIntent(new Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)),false);pill(dock,"▦",0xff252930,Color.WHITE,()->appDrawer(),false);
  }
  void safeIntent(Intent i){try{startActivity(i);}catch(Exception e){Toast.makeText(this,"Приложение недоступно",Toast.LENGTH_SHORT).show();}}
- void settings(){String[] a={"Выбрать X5 Курьер","Выбрать навигатор","Выбрать музыку","Проверить обновления","Настройки главного экрана","Размер и свайпы панели","Выйти в стандартный интерфейс"};new AlertDialog.Builder(this).setTitle("Настройки").setItems(a,(d,w)->{switch(w){case 0:choose("courier");break;case 1:choose("nav");break;case 2:choose("music");break;case 3:checkUpdate(true);break;case 4:requestHome();break;case 5:panelSettings();break;case 6:exitDialog();}}).show();}
+ void settings(){String[] a={"Выбрать X5 Курьер","Выбрать навигатор","Выбрать музыку","Проверить обновления","Настройки главного экрана","Размер и свайпы панели","Выйти в стандартный интерфейс"};new AlertDialog.Builder(this).setTitle("Настройки").setItems(a,(d,w)->{switch(w){case 0:choose("courier");break;case 1:choose("nav");break;case 2:choose("music");break;case 3:Updater.check(this,true);break;case 4:requestHome();break;case 5:panelSettings();break;case 6:exitDialog();}}).show();}
 
  void handlePanelIntent(Intent i){if(i!=null&&"com.courierhub.PANEL_SETTINGS".equals(i.getAction())){i.setAction(null);panelSettings();}}
  void panelSettings(){
@@ -75,26 +98,6 @@ public class MainActivity extends Activity {
  void launch(String pkg){Intent i=getPackageManager().getLaunchIntentForPackage(pkg);if(i!=null)safeIntent(i);else Toast.makeText(this,"Приложение не найдено",Toast.LENGTH_SHORT).show();}
  void media(int code){if(!MusicBridge.send(this,code)){Toast.makeText(this,MusicBridge.permitted(this)?"Откройте Яндекс Музыку и запустите трек":"Подключите музыкальную карточку в настройках",Toast.LENGTH_SHORT).show();}}
 
- void releases(){try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/PavelCGB/CourierHub/releases")));}catch(Exception e){Toast.makeText(this,"Браузер недоступен",Toast.LENGTH_SHORT).show();}}
- void checkUpdate(boolean manual){
- new Thread(()->{
- try{
- java.net.HttpURLConnection conn=(java.net.HttpURLConnection)new java.net.URL("https://api.github.com/repos/PavelCGB/CourierHub/releases/latest").openConnection();
- conn.setConnectTimeout(5000);conn.setReadTimeout(5000);conn.setRequestProperty("Accept","application/vnd.github+json");conn.setRequestProperty("User-Agent","CourierHub");
- try{
- if(conn.getResponseCode()!=200)throw new java.io.IOException("Release unavailable");
- java.io.ByteArrayOutputStream buf=new java.io.ByteArrayOutputStream();try(java.io.InputStream in=conn.getInputStream()){byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){buf.write(b,0,n);if(buf.size()>1000000)throw new java.io.IOException("Response too large");}}
- org.json.JSONObject j=new org.json.JSONObject(buf.toString("UTF-8"));String tag=j.getString("tag_name");String local=getPackageManager().getPackageInfo(getPackageName(),0).versionName;
- if(!tag.matches("v?[0-9]+(\\.[0-9]+)*"))throw new java.io.IOException("Invalid version");
- boolean newer=isNewer(tag.replaceFirst("^v",""),local);
- runOnUiThread(()->{if(isFinishing()||isDestroyed())return;if(newer)new AlertDialog.Builder(this).setTitle("Доступно обновление "+tag).setMessage("Скачайте новую версию прямо в Courier Hub. После загрузки подтвердите установку Android.").setPositiveButton("Обновить", (d,w)->downloadRelease(j)).setNegativeButton("Позже",null).show();else if(manual)Toast.makeText(this,"Установлена актуальная версия",Toast.LENGTH_SHORT).show();});
- }finally{conn.disconnect();}
- }catch(Exception e){if(manual)runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())new AlertDialog.Builder(this).setTitle("Проверка обновлений").setMessage("Не удалось получить стабильный релиз GitHub. Проверьте интернет или повторите позже.").setPositiveButton("OK",null).show();});}
- }).start();}
- boolean isNewer(String remote,String local){String[] a=remote.split("\\."),b=local.split("\\.");for(int i=0;i<Math.max(a.length,b.length);i++){int x=i<a.length?Integer.parseInt(a[i]):0,y=i<b.length?Integer.parseInt(b[i]):0;if(x!=y)return x>y;}return false;}
-
- void downloadRelease(org.json.JSONObject j){Updater.start(this,j);}
-
  void openOverlay(){String pkg=prefs.getString("nav","");if(pkg.isEmpty()){choose("nav");return;}if(!Settings.canDrawOverlays(this)){new AlertDialog.Builder(this).setTitle("Плавающая панель").setMessage("Разрешите Courier Hub отображаться поверх других приложений, затем вернитесь и снова нажмите кнопку. Панель можно закрыть долгим нажатием на три точки. Используйте её только на остановке.").setPositiveButton("Настройки",(d,w)->safeIntent(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,android.net.Uri.parse("package:"+getPackageName())))).setNegativeButton("Отмена",null).show();return;}try{MediaAccess.resume(this);handler.removeCallbacks(tick);handler.post(tick);startForegroundService(new Intent(this,HubOverlay.class));open("nav");}catch(RuntimeException e){Toast.makeText(this,"Не удалось запустить панель",Toast.LENGTH_SHORT).show();}}
  void refreshMedia(){if(trackTitle==null)return;controller=MusicBridge.find(this);
  if(controller==null){trackTitle.setText(MusicBridge.title(this,null));artist.setText(MusicBridge.permitted(this)?"Откройте музыку и запустите трек":"Подключите доступ к уведомлениям");art.setImageDrawable(MusicBridge.artwork(this,null));seek.setEnabled(false);if(!seeking)seek.setProgress(0);times.setText("");playButton.setText("▶");return;}
@@ -105,7 +108,7 @@ public class MainActivity extends Activity {
 
  boolean isHome(){if(Build.VERSION.SDK_INT>=29){android.app.role.RoleManager rm=getSystemService(android.app.role.RoleManager.class);if(rm!=null&&rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME))return rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME);}Intent intent=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);ResolveInfo ri=getPackageManager().resolveActivity(intent,PackageManager.MATCH_DEFAULT_ONLY);return ri!=null&&ri.activityInfo!=null&&getPackageName().equals(ri.activityInfo.packageName);}
  void requestHome(){if(Build.VERSION.SDK_INT>=29){android.app.role.RoleManager rm=getSystemService(android.app.role.RoleManager.class);if(rm!=null&&rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME)&&!rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)){try{startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME),71);return;}catch(RuntimeException ignored){}}}safeIntent(new Intent(Settings.ACTION_HOME_SETTINGS));}
- @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==71)draw();if(request==82)Updater.resumeInstall(this);if(request==83)finishExit();}
+ @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==71)draw();if(request==Updater.INSTALL_PERMISSION_REQUEST)Updater.resumeInstall(this);if(request==83)finishExit();}
  @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);draw();if(!prefs.getBoolean("exit_pending",false)){MediaAccess.resume(this);handlePanelIntent(i);}}
  void appDrawer(){
   Intent intent=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);List<ResolveInfo> apps=getPackageManager().queryIntentActivities(intent,0);apps.sort(new ResolveInfo.DisplayNameComparator(getPackageManager()));
