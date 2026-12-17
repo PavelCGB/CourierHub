@@ -90,23 +90,34 @@ public class MainActivity extends Activity {
    LinearLayout.LayoutParams mediaParams = new LinearLayout.LayoutParams(0, -2, 1);
    mediaParams.setMarginStart(dp(14));
    workspace.addView(media, mediaParams);
-   addWorkCards(work);
-   addMusicCard(media);
+   addWorkCards(work, true);
+   addMusicCard(media, true);
   } else {
-   addWorkCards(root);
-   addMusicCard(root);
+   addWorkCards(root, false);
+   addMusicCard(root, false);
   }
  }
 
- private void addWorkCards(LinearLayout parent) {
+ private void addWorkCards(LinearLayout parent, boolean wide) {
   LinearLayout orders = card(parent, 0xff182d29);
-  heading(orders, "X5", "Заказы", prefs.getString("courierName", "X5 Курьер"), 0xffb3e992);
+  heading(orders, "X5", "Заказы", prefs.getString("courierName", "X5 Курьер"), 0xffb3e992, wide);
   pill(orders, "Открыть заказы", 0xffb3e992, 0xff142b21, () -> open("courier"));
 
   LinearLayout navigation = card(parent, 0xff1a2a3e);
-  heading(navigation, "➤", "Навигация", prefs.getString("navName", "Выберите навигатор"), 0xff9ecbff);
-  pill(navigation, "Открыть навигатор", 0xff9ecbff, 0xff14263a, () -> open("nav"));
-  pill(navigation, "Навигатор с мини-плеером", 0xff304763, Color.WHITE, this::openOverlay);
+  heading(navigation, "➤", "Навигация", prefs.getString("navName", "Выберите навигатор"), 0xff9ecbff, wide);
+  if (wide) {
+   LinearLayout actions = new LinearLayout(this);
+   LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, -2);
+   row.topMargin = dp(6);
+   navigation.addView(actions, row);
+   action(actions, "Навигатор", 0xff9ecbff, 0xff14263a, () -> open("nav"), new LinearLayout.LayoutParams(0, -2, 1));
+   LinearLayout.LayoutParams second = new LinearLayout.LayoutParams(0, -2, 1);
+   second.setMarginStart(dp(6));
+   action(actions, "С мини-плеером", 0xff304763, Color.WHITE, this::openOverlay, second);
+  } else {
+   pill(navigation, "Открыть навигатор", 0xff9ecbff, 0xff14263a, () -> open("nav"));
+   pill(navigation, "Навигатор с мини-плеером", 0xff304763, Color.WHITE, this::openOverlay);
+  }
  }
 
  private void addDock(LinearLayout parent) {
@@ -129,15 +140,16 @@ public class MainActivity extends Activity {
   button.setContentDescription(description);
  }
 
- private void addMusicCard(LinearLayout parent) {
- LinearLayout m=card(parent,0xff282634);heading(m,"♫","Музыка",prefs.getString("musicName","Яндекс Музыка"),0xffffdb75);
+ private void addMusicCard(LinearLayout parent, boolean wide) {
+ LinearLayout m=card(parent,0xff282634);heading(m,"♫","Музыка",prefs.getString("musicName","Яндекс Музыка"),0xffffdb75,wide);
  LinearLayout info=new LinearLayout(this);info.setGravity(Gravity.CENTER_VERTICAL);m.addView(info);
- art=new ImageView(this);art.setScaleType(ImageView.ScaleType.CENTER_CROP);art.setBackground(bg(0xff393640,16));art.setClipToOutline(true);info.addView(art,new LinearLayout.LayoutParams(dp(76),dp(76)));
+ art=new ImageView(this);art.setScaleType(ImageView.ScaleType.CENTER_CROP);art.setBackground(bg(0xff393640,16));art.setClipToOutline(true);info.addView(art,new LinearLayout.LayoutParams(dp(64),dp(64)));
  LinearLayout meta=new LinearLayout(this);meta.setOrientation(1);meta.setPadding(dp(12),0,0,0);info.addView(meta,new LinearLayout.LayoutParams(0,-2,1));
  trackTitle=new TextView(this);trackTitle.setTextColor(Color.WHITE);trackTitle.setTextSize(17);meta.addView(trackTitle);artist=new TextView(this);artist.setTextColor(0xffb7b2c2);meta.addView(artist);
+ LinearLayout controls=new LinearLayout(this);controls.setGravity(Gravity.CENTER);m.addView(controls);musicButton(controls,"⏮",false,()->media(KeyEvent.KEYCODE_MEDIA_PREVIOUS)).setContentDescription("Предыдущий трек");playButton=musicButton(controls,"▶",true,()->media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));musicButton(controls,"⏭",false,()->media(KeyEvent.KEYCODE_MEDIA_NEXT)).setContentDescription("Следующий трек");
  seek=new SeekBar(this);seek.setMax(1000);seek.setProgressTintList(android.content.res.ColorStateList.valueOf(0xffffdb4d));m.addView(seek);seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar s){seeking=true;}public void onProgressChanged(SeekBar s,int p,boolean user){}public void onStopTrackingTouch(SeekBar s){if(controller!=null&&duration>0)controller.getTransportControls().seekTo(duration*s.getProgress()/1000);seeking=false;}});
  times=new TextView(this);times.setTextColor(0xffb7b2c2);m.addView(times);
- LinearLayout controls=new LinearLayout(this);controls.setGravity(Gravity.CENTER);m.addView(controls);musicButton(controls,"⏮",false,()->media(KeyEvent.KEYCODE_MEDIA_PREVIOUS)).setContentDescription("Предыдущий трек");playButton=musicButton(controls,"▶",true,()->media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));musicButton(controls,"⏭",false,()->media(KeyEvent.KEYCODE_MEDIA_NEXT)).setContentDescription("Следующий трек");pill(m,"Открыть музыку",0xff393640,Color.WHITE,()->open("music"));
+ pill(m,"Открыть музыку",0xff393640,Color.WHITE,()->open("music"));
  pill(m,"Доступ к уведомлениям",0xff393640,Color.WHITE,()->safeIntent(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
  refreshMedia();
  }
@@ -163,7 +175,41 @@ public class MainActivity extends Activity {
  }
  void finishExit(){prefs.edit().remove("exit_pending").apply();if(courierHome()){Toast.makeText(this,"Панель остановлена. Для выхода выберите другой домашний экран.",Toast.LENGTH_LONG).show();return;}Intent h=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);try{startActivity(h);}catch(RuntimeException ignored){}finishAndRemoveTask();}
 
- void heading(LinearLayout p,String symbol,String title,String sub,int accent){LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);p.addView(row);TextView icon=new TextView(this);icon.setText(symbol);icon.setTextSize(22);icon.setTextColor(0xff161616);icon.setGravity(Gravity.CENTER);icon.setBackground(bg(accent,16));row.addView(icon,new LinearLayout.LayoutParams(dp(48),dp(48)));LinearLayout t=new LinearLayout(this);t.setOrientation(1);t.setPadding(dp(12),0,0,dp(8));row.addView(t,new LinearLayout.LayoutParams(0,-2,1));label(t,title,20);label(t,sub,13);}
+ private void heading(LinearLayout parent, String symbol, String title, String subtitle, int accent, boolean compact) {
+  LinearLayout row = new LinearLayout(this);
+  row.setGravity(Gravity.CENTER_VERTICAL);
+  parent.addView(row);
+  if (compact) {
+   TextView section = new TextView(this);
+   section.setText(title);
+   section.setTextSize(19);
+   section.setTextColor(accent);
+   row.addView(section, new LinearLayout.LayoutParams(-2, -2));
+   TextView app = new TextView(this);
+   app.setText(subtitle);
+   app.setTextColor(0xffd0d7e1);
+   app.setTextSize(12);
+   app.setSingleLine(true);
+   app.setEllipsize(android.text.TextUtils.TruncateAt.END);
+   app.setGravity(Gravity.END);
+   app.setPadding(dp(8), 0, 0, 0);
+   row.addView(app, new LinearLayout.LayoutParams(0, -2, 1));
+   return;
+  }
+  TextView icon = new TextView(this);
+  icon.setText(symbol);
+  icon.setTextSize(22);
+  icon.setTextColor(0xff161616);
+  icon.setGravity(Gravity.CENTER);
+  icon.setBackground(bg(accent,16));
+  row.addView(icon, new LinearLayout.LayoutParams(dp(48),dp(48)));
+  LinearLayout text = new LinearLayout(this);
+  text.setOrientation(LinearLayout.VERTICAL);
+  text.setPadding(dp(12),0,0,dp(8));
+  row.addView(text,new LinearLayout.LayoutParams(0,-2,1));
+  label(text,title,20);
+  label(text,subtitle,13);
+ }
  GradientDrawable bg(int color,int radius){GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;}
  private Button action(LinearLayout parent, String text, int color, int foreground,
      Runnable callback, LinearLayout.LayoutParams params) {
